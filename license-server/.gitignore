@@ -1,0 +1,8 @@
+node_modules/
+license-server.db
+license-server.db-journal
+license-server.db-wal
+license-server.db-shm
+.smoke-test-*.db*
+.webhook-test-*.db*
+*.log

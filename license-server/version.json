@@ -1,0 +1,4 @@
+{
+  "version": "1.2.0",
+  "note": "Latest published TokenWatcher version, served by GET /version for the tracker's auto-update check. Bump this (or set the LATEST_VERSION env var, which takes precedence) whenever a new TokenWatcher release goes out."
+}

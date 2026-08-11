@@ -1,0 +1,21 @@
+{
+  "name": "tokenwatcher-license-server",
+  "version": "1.0.0",
+  "description": "License validation/issuance service for TokenWatcher Pro (key hashing, seat/expiry enforcement, admin issuance, Stripe checkout webhook, auto-update version check)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "smoke-test": "node smoke_test.js",
+    "webhook-test": "node webhook_test.js",
+    "test": "node smoke_test.js && node webhook_test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "dependencies": {
+    "better-sqlite3": "^13.0.3",
+    "express": "^4.19.2"
+  }
+}

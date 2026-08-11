@@ -11,3 +11,8 @@ npm-debug.log*
 # Editor
 .vscode/
 .idea/
+
+# SQLite databases (license server state is local/per-deployment)
+*.db
+*.db-shm
+*.db-wal
