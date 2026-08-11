@@ -8,7 +8,7 @@ const os = require('os');
 const TERMINAL_MODE = process.argv.includes('--terminal') || process.argv.includes('-t');
 
 const app = express();
-const PORT = 3737;
+const PORT = Number(process.env.PORT) || 3737;
 const PROJECTS_DIR = path.join(os.homedir(), '.claude', 'projects');
 
 const PRICING = {
@@ -22,6 +22,34 @@ const PRICING = {
 };
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+
+// Quality-flag heuristic: phrases that typically show up when the assistant
+// declines/refuses a request outright, as opposed to a normal caveat or
+// partial-completion note. Intentionally conservative (word-boundary'd,
+// multi-word) to keep false positives low — this feeds a review list, not
+// an auto-block, so an occasional miss/over-match is an acceptable tradeoff.
+const REFUSAL_PATTERNS = [
+  /\bi (?:can(?:'|no)?t|cannot|won'?t|am not able to|am unable to)\s+(?:help|assist|do that|comply|continue|provide|write|create|generate|complete|proceed)\b/i,
+  /\bi'm (?:sorry|afraid),?\s*(?:but\s*)?i (?:can'?t|cannot|won'?t|am not able)\b/i,
+  /\bi (?:must|have to|will) (?:decline|refuse)\b/i,
+  /\bi'm not (?:able|going|willing) to (?:help|assist) with (?:that|this)\b/i,
+  /\bthis (?:request|task) (?:goes against|violates|falls outside) (?:my|the) (?:guidelines|policy|policies)\b/i,
+  /\bi don'?t (?:think i should|feel comfortable) (?:doing|with)\b/i,
+  /\bas an ai(?:,? i)? (?:can'?t|cannot|am not able)\b/i,
+];
+
+// Regression Alerts (AgentWatch merge, layer 2): fixed thresholds used to
+// decide whether a *task* counts as "flagged" for the rolling quality-flag-
+// rate baseline computed below. These intentionally mirror the default
+// slider values in public/index.html so the server-computed baseline lines
+// up with what a user sees at default settings — the sliders only control
+// what's *displayed* client-side; they don't (and can't, since there's no
+// per-client server state) feed back into this statistical baseline.
+const RUNAWAY_DEFAULT = 8000;
+const THRASH_DEFAULT = 4;
+const DEBUG_DEFAULT = 8;
+const TOOLSPIKE_MULT_DEFAULT = 3;
+const COSTOUTLIER_MULT_DEFAULT = 4;
 
 function getPricing(model) {
   if (!model) return PRICING.default;
@@ -67,6 +95,28 @@ function userPromptText(msg) {
   return '';
 }
 
+// Pull readable text out of an assistant message; '' if it's tool-use-only.
+function assistantText(msg) {
+  const c = msg.content;
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c)) return c.filter(b => b && b.type === 'text').map(b => b.text || '').join(' ');
+  return '';
+}
+
+// Rule-based assertion: does this assistant text read like an outright
+// refusal? Returns a short snippet around the match for display, or null.
+function detectRefusal(text) {
+  if (!text) return null;
+  for (const re of REFUSAL_PATTERNS) {
+    const m = re.exec(text);
+    if (m) {
+      const start = Math.max(0, m.index - 20);
+      return text.slice(start, start + 140).replace(/\s+/g, ' ').trim();
+    }
+  }
+  return null;
+}
+
 // A "real" user prompt = a typed message, not a tool_result and not a system-injected block.
 function isUserPrompt(record) {
   const msg = record.message;
@@ -94,7 +144,12 @@ async function parseSessionFile(filePath, projectName) {
 
   let currentTask = null;
   const closeTask = () => {
-    if (currentTask && (currentTask.cost > 0 || currentTask.toolCalls > 0)) tasks.push(currentTask);
+    if (currentTask && (currentTask.cost > 0 || currentTask.toolCalls > 0)) {
+      // Debug-loop flag can only be decided once the task's final tool-call
+      // count is known, i.e. right when it closes.
+      if (currentTask.toolCalls >= DEBUG_DEFAULT) currentTask.flags.debug = true;
+      tasks.push(currentTask);
+    }
     currentTask = null;
   };
 
@@ -121,6 +176,10 @@ async function parseSessionFile(filePath, projectName) {
         promptPreview: text.replace(/\s+/g, ' ').slice(0, 90),
         cost: 0, inputTokens: 0, outputTokens: 0,
         toolCalls: 0, assistantTurns: 0, endTs: ts,
+        // Rule-assertion outcomes for this task (Regression Alerts feeds off
+        // these). `spike`/`outlier` are filled in later in aggregateStats,
+        // once the global avg-per-task baselines they're relative to exist.
+        flags: { runaway: false, thrash: false, refusal: false, debug: false, spike: false, outlier: false },
       };
       continue;
     }
@@ -171,11 +230,13 @@ async function parseSessionFile(filePath, projectName) {
         const fk = sessionId + '::' + file;
         if (!fileEdits[fk]) fileEdits[fk] = { sid: sessionId, project: projectName, file, edits: 0 };
         fileEdits[fk].edits++;
+        if (currentTask && fileEdits[fk].edits >= THRASH_DEFAULT) currentTask.flags.thrash = true;
       }
     }
 
-    // Per-message record (runaway detection + live burn rate)
-    messages.push({ sid: sessionId, project: projectName, ts, out, cost, tools: nTools });
+    // Per-message record (runaway detection + live burn rate + refusal detection)
+    const refusal = detectRefusal(assistantText(msg));
+    messages.push({ sid: sessionId, project: projectName, ts, out, cost, tools: nTools, refusal });
 
     // Attach to the open task
     if (currentTask) {
@@ -185,6 +246,8 @@ async function parseSessionFile(filePath, projectName) {
       currentTask.toolCalls += nTools;
       currentTask.assistantTurns++;
       if (ts) currentTask.endTs = ts;
+      if (out >= RUNAWAY_DEFAULT) currentTask.flags.runaway = true;
+      if (refusal) currentTask.flags.refusal = true;
     }
 
     // Time series + heatmaps
@@ -258,6 +321,132 @@ async function scanAll() {
   return all;
 }
 
+// ── Regression Alerts (AgentWatch merge, layer 2) ───────────────────────────
+// Rolling-baseline statistical comparison of each project's quality-flag
+// rate and cost-per-task against its own trailing history — pure math over
+// data already collected by parseSessionFile/aggregateStats above, no LLM
+// calls and no new ingestion path. Because the whole event history already
+// lives in ~/.claude/projects/*.jsonl and is re-read on every scan, the
+// baseline is fully re-derived from source each time rather than carried as
+// persisted running state — simpler and correct-by-construction (no risk of
+// a stale in-memory baseline surviving a bug fix or a skipped restart).
+
+const REGRESSION_ALPHA = 0.25;               // EWMA smoothing factor for the baseline (higher = more weight on recent days)
+const REGRESSION_CURRENT_WINDOW_DAYS = 7;    // "current" = trailing 7 calendar days ("this week")
+const REGRESSION_BASELINE_LOOKBACK_DAYS = 30; // baseline = the 30 days before that window
+const REGRESSION_MIN_BASELINE_DAYS = 5;      // need at least this many prior active days to trust the baseline
+const REGRESSION_MIN_CURRENT_TASKS = 3;      // avoid alerting off a single noisy task
+const REGRESSION_Z_WARN = 2.5;               // z-score at/above this fires a 'warning' alert
+const REGRESSION_Z_CRITICAL = 4;             // z-score at/above this upgrades it to 'critical'
+
+function isoDaysAgo(n) {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() - n);
+  return d.toISOString().slice(0, 10);
+}
+
+// Incremental EWMA mean + variance over a chronological array of numbers.
+// Standard exponential-moving-variance recurrence (same shape as Welford's
+// online algorithm, with a fixed decay factor instead of 1/n weighting):
+// each new point nudges the mean by alpha*diff, and the variance estimate
+// decays the old variance by (1-alpha) each step. Chosen over a plain
+// trailing average+stddev because it naturally weights recent baseline days
+// more heavily than stale ones, matching "trailing historical average."
+function ewmaMeanVar(values, alpha) {
+  if (!values.length) return { mean: 0, variance: 0 };
+  let mean = values[0];
+  let variance = 0;
+  for (let i = 1; i < values.length; i++) {
+    const diff = values[i] - mean;
+    const incr = alpha * diff;
+    mean += incr;
+    variance = (1 - alpha) * (variance + diff * incr);
+  }
+  return { mean, variance };
+}
+
+// tasks: full per-task list (each with a `flags` object set during parsing
+// + the spike/outlier flags filled in by aggregateStats below) — must be the
+// FULL list, not the top-100-by-cost slice sent to the client, or the
+// baseline would be silently biased toward expensive days only.
+function computeRegressionAlerts(tasks) {
+  // Bucket per-project, per-calendar-day: task count, flagged-task count,
+  // total cost. Bucketing by ts.slice(0,10) matches the UTC-date convention
+  // already used for `daily`/`fileEdits` elsewhere in this file.
+  const byProject = {};
+  for (const t of tasks) {
+    if (!t.ts || !t.project) continue;
+    const date = t.ts.slice(0, 10);
+    const days = (byProject[t.project] ||= {});
+    const day = (days[date] ||= { date, taskCount: 0, flaggedCount: 0, costSum: 0 });
+    day.taskCount++;
+    day.costSum += t.cost;
+    const f = t.flags;
+    if (f && (f.runaway || f.thrash || f.refusal || f.debug || f.spike || f.outlier)) day.flaggedCount++;
+  }
+
+  const currentStart = isoDaysAgo(REGRESSION_CURRENT_WINDOW_DAYS - 1);
+  const baselineStart = isoDaysAgo(REGRESSION_CURRENT_WINDOW_DAYS - 1 + REGRESSION_BASELINE_LOOKBACK_DAYS);
+
+  const alerts = [];
+  for (const [project, days] of Object.entries(byProject)) {
+    // Sparse series: only calendar days with real activity are data points —
+    // days with no sessions aren't treated as "0% flag rate" days, which
+    // would unfairly drag the baseline mean down.
+    const series = Object.values(days).sort((a, b) => a.date.localeCompare(b.date));
+    const baselineDays = series.filter(d => d.date >= baselineStart && d.date < currentStart);
+    const currentDays = series.filter(d => d.date >= currentStart);
+    if (baselineDays.length < REGRESSION_MIN_BASELINE_DAYS) continue;
+
+    const currentTasks = currentDays.reduce((s, d) => s + d.taskCount, 0);
+    if (currentTasks < REGRESSION_MIN_CURRENT_TASKS) continue;
+    const currentFlagged = currentDays.reduce((s, d) => s + d.flaggedCount, 0);
+    const currentCost = currentDays.reduce((s, d) => s + d.costSum, 0);
+
+    const metrics = [
+      {
+        key: 'flagRate', label: 'quality-flag rate',
+        values: baselineDays.map(d => d.flaggedCount / d.taskCount),
+        current: currentFlagged / currentTasks,
+        floor: 0.02, // absolute floor: don't alarm on baselines with ~0 historical variance
+        fmt: v => (v * 100).toFixed(1) + '%',
+      },
+      {
+        key: 'costPerTask', label: 'cost per task',
+        values: baselineDays.map(d => d.costSum / d.taskCount),
+        current: currentCost / currentTasks,
+        floorPct: 0.05, // relative floor: 5% of the baseline mean
+        fmt: v => '$' + v.toFixed(4),
+      },
+    ];
+
+    for (const m of metrics) {
+      const { mean, variance } = ewmaMeanVar(m.values, REGRESSION_ALPHA);
+      const stddev = Math.sqrt(variance);
+      const floor = m.floor !== undefined ? m.floor : Math.max(mean * m.floorPct, 0.0005);
+      const z = (m.current - mean) / Math.max(stddev, floor);
+
+      // Only alert on a *worsening* move (rate/cost up vs. baseline) — an
+      // equally large drop is an improvement, not a regression.
+      if (m.current <= mean || z < REGRESSION_Z_WARN) continue;
+
+      const severity = z >= REGRESSION_Z_CRITICAL ? 'critical' : 'warning';
+      alerts.push({
+        id: `${project}::${m.key}::${currentStart}`,
+        project, metric: m.key, severity,
+        currentValue: m.current, baselineMean: mean, baselineStdDev: stddev,
+        zScore: Math.round(z * 100) / 100,
+        baselineDays: baselineDays.length, currentTasks,
+        windowStart: currentStart, windowDays: REGRESSION_CURRENT_WINDOW_DAYS,
+        summary: `${project}: ${m.label} is ${m.fmt(m.current)} over the last ${REGRESSION_CURRENT_WINDOW_DAYS} days, vs a trailing ${baselineDays.length}-day baseline of ${m.fmt(mean)} (z=${z.toFixed(1)})`,
+        createdAt: new Date().toISOString(),
+      });
+    }
+  }
+
+  return alerts.sort((a, b) => b.zScore - a.zScore);
+}
+
 function aggregateStats(scan) {
   const { sessions, daily, tasks, messages, toolCounts, fileEdits, heatmapCost, heatmapMsgs } = scan;
 
@@ -298,6 +487,24 @@ function aggregateStats(scan) {
     .map(([tool, t]) => ({ tool, count: t.count, avgOutputTokens: t.count ? Math.round(t.outTokens / t.count) : 0 }))
     .sort((a, b) => b.count - a.count);
 
+  // Baseline averages across ALL tasks (not just the top-100 slice below) so
+  // tool-call-spike / cost-outlier detection compares against your real
+  // trailing average, not just what happens to be in the visible list.
+  const avgToolCallsPerTask = tasks.length ? tasks.reduce((s, t) => s + t.toolCalls, 0) / tasks.length : 0;
+  const avgCostPerTask = tasks.length ? tasks.reduce((s, t) => s + t.cost, 0) / tasks.length : 0;
+
+  // Fill in the two flags that need a global baseline (spike/outlier) — can
+  // only be decided here, once avgToolCallsPerTask/avgCostPerTask are known
+  // across every parsed task, not while a single session file was streaming.
+  for (const t of tasks) {
+    t.flags.spike = avgToolCallsPerTask > 0 && t.toolCalls >= avgToolCallsPerTask * TOOLSPIKE_MULT_DEFAULT;
+    t.flags.outlier = avgCostPerTask > 0 && t.cost >= avgCostPerTask * COSTOUTLIER_MULT_DEFAULT;
+  }
+
+  // Regression Alerts: run over the FULL task list (all projects, all time),
+  // not the top-100-by-cost slice below — the baseline needs real history.
+  const regressionAlerts = computeRegressionAlerts(tasks);
+
   // Top tasks by cost (keep payload reasonable)
   const topTasks = tasks.slice().sort((a, b) => b.cost - a.cost).slice(0, 100);
 
@@ -318,11 +525,31 @@ function aggregateStats(scan) {
     daily: dailyArr,
     tasks: topTasks,
     taskCount: tasks.length,
+    avgToolCallsPerTask,
+    avgCostPerTask,
+    regressionAlerts,
     messages,
     fileEdits: editList,
     heatmap: { cost: heatmapCost, messages: heatmapMsgs },
   };
 }
+
+// ── Fallback poll ────────────────────────────────────────────────────────────
+// Bug: the dashboard only updated on manual refresh, not live. Root cause:
+// the SSE pipeline (this file's broadcast() → client EventSource) only fires
+// off chokidar's native fs-watcher ('add'/'change' events), and native OS
+// file-watching (fsevents/inotify) can silently miss events — e.g. under
+// rapid successive writes, atomic rename-over-write patterns some tools use,
+// or just OS-level coalescing/drops. When that happens the watcher never
+// calls refresh()/termRefresh() again and the client sits on stale data
+// until the user hits manual refresh (GET /api/stats).
+//
+// Fix: poll on a fixed cadence as a belt-and-suspenders fallback alongside
+// the native watch, so a missed fs event is never more than one interval
+// away from being caught. refresh()/termRefresh() already no-op via the
+// `isScanning` guard if a scan triggered by chokidar is already in flight,
+// so it's safe to have both firing concurrently.
+const POLL_INTERVAL_MS = 7000;
 
 const clients = new Set();
 
@@ -514,6 +741,9 @@ if (TERMINAL_MODE) {
     usePolling: false,
   }).on('add', termRefresh).on('change', termRefresh);
 
+  // Fallback poll — see POLL_INTERVAL_MS comment above.
+  setInterval(termRefresh, POLL_INTERVAL_MS);
+
   process.on('SIGINT', () => {
     process.stdout.write('\x1b[?25h\n');
     process.exit(0);
@@ -533,6 +763,8 @@ if (TERMINAL_MODE) {
     const url = `http://localhost:${PORT}`;
     console.log(`Claude Token Tracker → ${url}`);
     await refresh();
+    // Fallback poll — see POLL_INTERVAL_MS comment above.
+    setInterval(refresh, POLL_INTERVAL_MS);
     import('open').then(m => m.default(url)).catch(() => {});
   });
 }

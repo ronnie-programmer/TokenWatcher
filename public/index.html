@@ -42,7 +42,11 @@
     .status-bar { display: flex; align-items: center; gap: 14px; font-size: 11px; color: var(--text-dim); }
     .live-dot { display: inline-flex; align-items: center; gap: 6px; }
     .live-dot::before { content: ''; display: block; width: 7px; height: 7px; border-radius: 50%; background: var(--green); animation: pulse 2s infinite; }
+    /* stale = SSE connection open but no update received in a while (e.g. native
+       fs-watcher silently missed a change and the fallback poll hasn't landed yet) */
     .live-dot.stale::before { background: var(--text-muted); animation: none; }
+    /* down = EventSource itself is closed/erroring (reconnect in progress) */
+    .live-dot.down::before { background: var(--red); animation: none; }
     @keyframes pulse { 0%,100% { opacity:1; box-shadow: 0 0 0 0 rgba(34,211,160,.4); } 50% { opacity:.7; box-shadow: 0 0 0 4px rgba(34,211,160,0); } }
 
     main { padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
@@ -136,6 +140,7 @@
     .flag-empty { color: var(--text-muted); font-size: 11px; padding: 10px; text-align: center; }
     .flag-row.warn { border-left-color: var(--orange); }
     .flag-row.info { border-left-color: var(--blue); }
+    .flag-row.spike { border-left-color: var(--purple); }
 
     .sessions-list { display: flex; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto; }
     .session-item { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: start; }
@@ -326,7 +331,7 @@
 
   <!-- Quality flags -->
   <div class="card" style="margin-bottom:20px">
-    <div class="section-title">Quality Flags — Runaway · Thrash · Debug Loops</div>
+    <div class="section-title">Quality Flags — Runaway · Thrash · Debug Loops · Refusals · Spikes · Outliers</div>
     <div class="flag-controls">
       <div class="slider-box">
         <div class="lbl">Runaway output if &gt; <b id="th-runaway-val">8,000</b> tokens</div>
@@ -339,6 +344,14 @@
       <div class="slider-box">
         <div class="lbl">Debug loop if task ≥ <b id="th-debug-val">8</b> tool calls</div>
         <input type="range" id="th-debug" min="3" max="30" step="1" value="8">
+      </div>
+      <div class="slider-box">
+        <div class="lbl">Tool-call spike if ≥ <b id="th-toolspike-val">3.0×</b> avg calls/task</div>
+        <input type="range" id="th-toolspike" min="1.5" max="8" step="0.5" value="3">
+      </div>
+      <div class="slider-box">
+        <div class="lbl">Cost outlier if ≥ <b id="th-costoutlier-val">4.0×</b> avg cost/task</div>
+        <input type="range" id="th-costoutlier" min="1.5" max="10" step="0.5" value="4">
       </div>
     </div>
     <div class="flag-cols">
@@ -353,6 +366,18 @@
       <div class="flag-col">
         <h4 style="color:var(--blue)">🐛 Debug Loops <span class="flag-count" id="debug-count">0</span></h4>
         <div class="flag-list" id="debug-list"></div>
+      </div>
+      <div class="flag-col">
+        <h4 style="color:var(--red)">🚫 Unexpected Refusals <span class="flag-count" id="refusal-count">0</span></h4>
+        <div class="flag-list" id="refusal-list"></div>
+      </div>
+      <div class="flag-col">
+        <h4 style="color:var(--purple)">⚡ Tool-Call Spikes <span class="flag-count" id="spike-count">0</span></h4>
+        <div class="flag-list" id="spike-list"></div>
+      </div>
+      <div class="flag-col">
+        <h4 style="color:var(--orange)">💸 Cost Outliers <span class="flag-count" id="outlier-count">0</span></h4>
+        <div class="flag-list" id="outlier-list"></div>
       </div>
     </div>
   </div>
@@ -399,6 +424,8 @@
   let thRunaway    = +store('thRunaway', 8000);
   let thThrash     = +store('thThrash', 4);
   let thDebug      = +store('thDebug', 8);
+  let thToolSpike    = +store('thToolSpike', 3);
+  let thCostOutlier  = +store('thCostOutlier', 4);
 
   let lastData = null, prevTotalTokens = 0, dailyChart = null;
 
@@ -587,6 +614,43 @@
         <div class="main"><span>${t.toolCalls} tool calls</span><span class="task-cost" style="font-size:11px">${fmtCost(t.cost)}</span></div>
         <div class="detail">${(t.promptPreview||'(no prompt)').slice(0,46)}</div>
       </div>`).join('') : '<div class="flag-empty">No long loops over threshold</div>';
+
+    // Unexpected refusals — keyword/regex heuristic run server-side over
+    // assistant output text (see detectRefusal() in server.js); here we
+    // just list what came back flagged.
+    const refusals = (data.messages||[]).filter(m => m.refusal).sort((a,b) => (b.ts||'') > (a.ts||'') ? 1 : -1).slice(0, 50);
+    document.getElementById('refusal-count').textContent = refusals.length;
+    document.getElementById('refusal-list').innerHTML = refusals.length ? refusals.map(m => `
+      <div class="flag-row">
+        <div class="main"><span>Possible refusal</span><span class="task-cost" style="font-size:11px">${fmtCost(m.cost)}</span></div>
+        <div class="detail">${m.project} · ${timeAgo(m.ts)} · "${(m.refusal||'').slice(0,70)}"</div>
+      </div>`).join('') : '<div class="flag-empty">No refusals detected</div>';
+
+    // Tool-call-count spikes — tasks whose tool-call count is a multiple of
+    // this project's own trailing average (data.avgToolCallsPerTask is
+    // computed server-side across ALL tasks, not just the ones listed here).
+    const avgTools = data.avgToolCallsPerTask || 0;
+    const spikes = avgTools > 0
+      ? (data.tasks||[]).filter(t => t.toolCalls >= avgTools * thToolSpike).sort((a,b) => b.toolCalls - a.toolCalls).slice(0, 50)
+      : [];
+    document.getElementById('spike-count').textContent = spikes.length;
+    document.getElementById('spike-list').innerHTML = spikes.length ? spikes.map(t => `
+      <div class="flag-row spike">
+        <div class="main"><span>${t.toolCalls} tool calls</span><span style="color:var(--purple);font-weight:700">${(t.toolCalls/avgTools).toFixed(1)}× avg</span></div>
+        <div class="detail">${(t.promptPreview||'(no prompt)').slice(0,46)}</div>
+      </div>`).join('') : '<div class="flag-empty">No spikes over threshold</div>';
+
+    // Cost-per-task outliers — same idea, against the trailing average cost/task.
+    const avgCost = data.avgCostPerTask || 0;
+    const outliers = avgCost > 0
+      ? (data.tasks||[]).filter(t => t.cost >= avgCost * thCostOutlier).sort((a,b) => b.cost - a.cost).slice(0, 50)
+      : [];
+    document.getElementById('outlier-count').textContent = outliers.length;
+    document.getElementById('outlier-list').innerHTML = outliers.length ? outliers.map(t => `
+      <div class="flag-row warn">
+        <div class="main"><span>${fmtCost(t.cost)}</span><span style="color:var(--orange);font-weight:700">${(t.cost/avgCost).toFixed(1)}× avg</span></div>
+        <div class="detail">${(t.promptPreview||'(no prompt)').slice(0,46)}</div>
+      </div>`).join('') : '<div class="flag-empty">No outliers over threshold</div>';
   }
 
   // ── Main render ───────────────────────────────────────────────────────────────
@@ -706,9 +770,10 @@
     });
   });
 
+  const thInitial = { thRunaway: () => thRunaway, thThrash: () => thThrash, thDebug: () => thDebug, thToolSpike: () => thToolSpike, thCostOutlier: () => thCostOutlier };
   function wireSlider(id, valId, key, setter, fmtFn) {
     const el = document.getElementById(id);
-    el.value = key === 'thRunaway' ? thRunaway : key === 'thThrash' ? thThrash : thDebug;
+    el.value = thInitial[key]();
     document.getElementById(valId).textContent = fmtFn(+el.value);
     el.addEventListener('input', () => {
       const v = +el.value; setter(v); localStorage.setItem(key, v);
@@ -716,9 +781,11 @@
       if (lastData) renderFlags(lastData);
     });
   }
-  wireSlider('th-runaway', 'th-runaway-val', 'thRunaway', v => thRunaway = v, v => num(v));
-  wireSlider('th-thrash',  'th-thrash-val',  'thThrash',  v => thThrash = v,  v => v);
-  wireSlider('th-debug',   'th-debug-val',   'thDebug',   v => thDebug = v,   v => v);
+  wireSlider('th-runaway',     'th-runaway-val',     'thRunaway',     v => thRunaway = v,     v => num(v));
+  wireSlider('th-thrash',      'th-thrash-val',      'thThrash',      v => thThrash = v,      v => v);
+  wireSlider('th-debug',       'th-debug-val',       'thDebug',       v => thDebug = v,       v => v);
+  wireSlider('th-toolspike',   'th-toolspike-val',   'thToolSpike',   v => thToolSpike = v,   v => v.toFixed(1) + '×');
+  wireSlider('th-costoutlier', 'th-costoutlier-val', 'thCostOutlier', v => thCostOutlier = v, v => v.toFixed(1) + '×');
 
   document.getElementById('plan-select').value = currentPlan;
   document.getElementById('plan-select').addEventListener('change', e => {
@@ -726,13 +793,35 @@
     if (lastData) renderPlan(lastData);
   });
 
-  // ── SSE ──────────────────────────────────────────────────────────────────────
-  function connect() {
+  // ── SSE / live-connection indicator ──────────────────────────────────────────
+  // Three states, not just open/closed: a connection can be technically open
+  // (EventSource never errored) while the server-side broadcast pipeline has
+  // gone quiet — that's exactly the "native fs-watcher silently missed a
+  // change" failure mode this indicator exists to surface. So "LIVE" requires
+  // BOTH an open connection AND a message received recently; an open
+  // connection that's gone quiet reads as "Stale", not "LIVE".
+  const SSE_STALE_MS = 20_000; // > 2x the server's POLL_INTERVAL_MS fallback cadence, so normal poll jitter never false-positives into "stale"
+  let sseOpen = false;
+  let lastEventAt = 0;
+
+  function setLiveIndicator(state, label) {
     const ind = document.getElementById('live-indicator');
+    ind.className = 'live-dot' + (state === 'live' ? '' : state === 'stale' ? ' stale' : ' down');
+    ind.textContent = label;
+  }
+
+  function connect() {
     const es = new EventSource('/api/events');
-    es.onopen = () => { ind.className = 'live-dot'; ind.textContent = 'LIVE'; addFeedLine('Connected to live session watcher'); };
-    es.onmessage = e => { try { const d = JSON.parse(e.data); if (d.type === 'update') render(d); } catch {} };
-    es.onerror = () => { ind.className = 'live-dot stale'; ind.textContent = 'Reconnecting…'; es.close(); setTimeout(connect, 3000); };
+    es.onopen = () => { sseOpen = true; lastEventAt = Date.now(); setLiveIndicator('live', 'LIVE'); addFeedLine('Connected to live session watcher'); };
+    es.onmessage = e => {
+      try {
+        const d = JSON.parse(e.data);
+        lastEventAt = Date.now();
+        if (sseOpen) setLiveIndicator('live', 'LIVE');
+        if (d.type === 'update') render(d);
+      } catch {}
+    };
+    es.onerror = () => { sseOpen = false; setLiveIndicator('down', 'Reconnecting…'); es.close(); setTimeout(connect, 3000); };
   }
 
   fetch('/api/stats').then(r => r.json())
@@ -741,12 +830,16 @@
 
   if (!location.search.includes('snapshot')) connect();
 
-  // Recompute live burn rate every 30s even without new data
+  // Recompute live burn rate + connection freshness every 5s. Burn rate only
+  // visibly changes on the minute scale, but staleness detection needs a
+  // tighter cadence than the old 30s tick to flag a quiet-but-open connection
+  // promptly.
   setInterval(() => {
+    if (sseOpen && Date.now() - lastEventAt > SSE_STALE_MS) setLiveIndicator('stale', 'Stale');
     if (!lastData) return;
     document.getElementById('updated-at').textContent = 'updated ' + timeAgo(lastData.updatedAt);
     renderBurn(lastData);
-  }, 30_000);
+  }, 5_000);
 
   // ── Dark / Light mode ────────────────────────────────────────────────────────
   function toggleTheme() {
