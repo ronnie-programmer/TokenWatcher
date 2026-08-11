@@ -1,11 +1,11 @@
 {
-  "name": "tokenwatcher",
+  "name": "agentwatch",
   "version": "1.2.0",
-  "description": "Live token usage tracker for Claude Code sessions",
+  "description": "Evaluation and monitoring for Claude Code agent runs — cost, quality regressions, refusals and runaway detection",
   "main": "server.js",
   "bin": {
-    "tokenwatcher": "./bin/cli.js",
-    "token-watcher": "./bin/terminal.js"
+    "agentwatch": "./bin/cli.js",
+    "agentwatch-terminal": "./bin/terminal.js"
   },
   "scripts": {
     "start": "node server.js",

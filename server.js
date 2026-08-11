@@ -630,7 +630,7 @@ function renderTerminal(stats) {
   const push = (...parts) => lines.push(parts.join(''));
 
   // Header
-  push(C.bold + C.bgBlack + C.cyan, '  Claude Token Tracker  ', C.reset,
+  push(C.bold + C.bgBlack + C.cyan, '  AgentWatch  ', C.reset,
        C.dim, '  live • ', new Date().toLocaleTimeString(), C.reset);
   push(divider);
 
@@ -761,7 +761,7 @@ if (TERMINAL_MODE) {
 
   app.listen(PORT, async () => {
     const url = `http://localhost:${PORT}`;
-    console.log(`Claude Token Tracker → ${url}`);
+    console.log(`AgentWatch → ${url}`);
     await refresh();
     // Fallback poll — see POLL_INTERVAL_MS comment above.
     setInterval(refresh, POLL_INTERVAL_MS);

@@ -1,6 +1,14 @@
-# ⚡ Claude Live Token Tracker
+# ⚡ AgentWatch
 
-A real-time dashboard that tracks your **Claude Code** token usage, estimated cost, and behavioral patterns. It reads the session files Claude Code writes locally, parses every message, and streams live updates to your browser the moment a new response lands.
+**Evaluation and monitoring for Claude Code agent runs.**
+
+Most teams shipping LLM agents have no answer to the question *"how do we know
+it isn't silently getting worse?"* AgentWatch answers it. It reads the session
+files Claude Code writes locally, scores every task, and compares this week's
+behaviour against a rolling baseline — so quality regressions surface as alerts
+instead of as a vague feeling that things got worse.
+
+It is also a live cost dashboard, which is where it started.
 
 ![dashboard](docs/screenshot.png)
 
@@ -31,10 +39,27 @@ A real-time dashboard that tracks your **Claude Code** token usage, estimated co
 - **Call frequency** per tool (Bash, Edit, Read, Write, etc.)
 - **Average output tokens** per tool call
 
+### Regression Alerts — the core of AgentWatch
+- **Baseline vs. current** — compares a trailing **7-day** window against an
+  **EWMA baseline** over the preceding 30 days, so the baseline tracks how you
+  actually work rather than a fixed constant
+- **Z-score severity** — a metric drifting 2.5σ from baseline raises a
+  `warning`; 4σ upgrades it to `critical`
+- **Guarded against noise** — requires a minimum number of baseline days and
+  current tasks before it will alert, so one bad afternoon doesn't fire
+- **Metrics watched** — cost per task, tool calls per task, refusal rate, and
+  edit-thrash rate
+
+### Refusal Detection
+- Flags assistant turns matching known refusal/deflection patterns, and tracks
+  the rate over time as a regression metric
+
 ### Quality Flags (configurable thresholds)
 - 🚨 **Runaway outputs** — flags responses over a token threshold (default 8,000)
 - 🔁 **Edit thrash** — flags files edited repeatedly in the same session (default 4×)
 - 🐛 **Debug loops** — flags tasks with an unusually high tool-call count (default 8+)
+- 📈 **Tool-call spikes** — flags tasks using several times the median tool calls (default 3×)
+- 💸 **Cost outliers** — flags tasks costing several times the median (default 4×)
 
 All three thresholds are adjustable live with sliders — no restart needed.
 
@@ -49,8 +74,8 @@ All three thresholds are adjustable live with sliders — no restart needed.
 
 ```bash
 # 1. Clone the repo
-git clone https://github.com/ronnie-progammer/claude-live-token-tracker.git
-cd claude-live-token-tracker
+git clone https://github.com/ronnie-programmer/TokenWatcher.git
+cd TokenWatcher
 
 # 2. Install dependencies
 npm install
