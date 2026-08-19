@@ -1,0 +1,37 @@
+name: Feature request
+description: Suggest a metric, detector, or view
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What can't you see today?
+      description: Describe the question about your agent runs that AgentWatch can't currently answer.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like it to do?
+      description: If it's a new detector, say what should trip it and roughly when.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Cost / usage analytics
+        - Quality flags or detectors
+        - Regression alerts
+        - Dashboard UI
+        - Terminal mode
+        - Parsing / data accuracy
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Mockups, similar tools, or the workaround you use today.
