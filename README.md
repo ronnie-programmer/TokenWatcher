@@ -16,6 +16,45 @@ It is also a live cost dashboard, which is where it started.
 
 ---
 
+## 60-second quickstart
+
+You need [Node.js](https://nodejs.org/) 16+ and at least one Claude Code
+session already on this machine (so `~/.claude/projects/` has data to read).
+
+```bash
+git clone https://github.com/ronnie-programmer/TokenWatcher.git
+cd TokenWatcher
+npm install     # 3 dependencies: express, chokidar, open
+npm start
+```
+
+**What happens next:**
+
+1. The server prints `AgentWatch → http://localhost:3737` and opens that URL in
+   your browser automatically.
+2. Your **entire** existing history is parsed on the first scan — KPI cards,
+   the daily cost chart, per-project and per-model breakdowns, the heatmap and
+   the cost-per-task list are populated immediately. There is no empty state to
+   wait through.
+3. Leave it open. Keep using Claude Code in another terminal and the dashboard
+   updates itself within a few seconds — pushed over SSE, no reload.
+
+**Prefer the terminal?** Same data, no browser:
+
+```bash
+npm run terminal
+```
+
+Totals, top projects, models, tools and the last seven days, redrawn in place
+as you work. `Ctrl+C` to exit.
+
+**On a different port:** `PORT=4000 npm start`.
+
+Further reading: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works
+internally, [CONTRIBUTING.md](CONTRIBUTING.md) to change it.
+
+---
+
 ## Features
 
 ### Live Monitoring
@@ -47,12 +86,18 @@ It is also a live cost dashboard, which is where it started.
   `warning`; 4σ upgrades it to `critical`
 - **Guarded against noise** — requires a minimum number of baseline days and
   current tasks before it will alert, so one bad afternoon doesn't fire
-- **Metrics watched** — cost per task, tool calls per task, refusal rate, and
-  edit-thrash rate
+- **Metrics watched** — cost per task, and the overall quality-flag rate (the
+  share of tasks tripping any of the six flags below)
+- **Only worsening moves alert** — an equally large improvement is ignored
+
+> **Status:** alerts are computed on every scan and shipped in the
+> `/api/stats` and SSE payloads as `regressionAlerts`, but the dashboard does
+> not render them yet. Until it does, read them from the API:
+> `curl -s localhost:3737/api/stats | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>console.log(JSON.parse(d).regressionAlerts))"`
 
 ### Refusal Detection
-- Flags assistant turns matching known refusal/deflection patterns, and tracks
-  the rate over time as a regression metric
+- Flags assistant turns matching seven conservative refusal patterns, and feeds
+  those flags into the regression baseline above
 
 ### Quality Flags (configurable thresholds)
 - 🚨 **Runaway outputs** — flags responses over a token threshold (default 8,000)
@@ -61,34 +106,20 @@ It is also a live cost dashboard, which is where it started.
 - 📈 **Tool-call spikes** — flags tasks using several times the median tool calls (default 3×)
 - 💸 **Cost outliers** — flags tasks costing several times the median (default 4×)
 
-All three thresholds are adjustable live with sliders — no restart needed.
+All five thresholds are adjustable live with sliders — no restart needed. The
+sliders re-filter data already in the browser; the server's regression baseline
+uses the fixed defaults above, which are kept in sync with the slider defaults.
 
 ---
 
-## Requirements
+## Ways to run it
 
-- [Node.js](https://nodejs.org/) 16 or newer
-- [Claude Code](https://claude.ai/code) installed and used at least once (so there's session data to read)
-
-## Setup
-
-```bash
-# 1. Clone the repo
-git clone https://github.com/ronnie-programmer/TokenWatcher.git
-cd TokenWatcher
-
-# 2. Install dependencies
-npm install
-
-# 3. Start the server
-npm start
-```
-
-**4. Open your browser and go to:**
-
-> ### http://localhost:3737
-
-The dashboard loads your existing session history immediately and stays live from that point on.
+| Command | What it does |
+|---------|--------------|
+| `npm start` | Web dashboard on `http://localhost:3737`, opens your browser |
+| `npm run terminal` | Same data rendered in the terminal, no browser |
+| `PORT=4000 npm start` | Web dashboard on a port of your choosing |
+| `npm link` then `agentwatch` / `agentwatch-terminal` | Run either mode from anywhere as a global command |
 
 ---
 
@@ -103,7 +134,10 @@ The dashboard loads your existing session history immediately and stays live fro
 - Session files live at `~/.claude/projects/` — check that folder exists
 
 **Port already in use**
-- Another process is on port 3737. Stop it or change `const PORT = 3737` in `server.js` to a free port, then visit that port instead
+- Another process is on port 3737. Start on a free port instead: `PORT=4000 npm start`, then visit `http://localhost:4000`
+
+**Charts don't render**
+- The dashboard loads Chart.js from a CDN, so the page needs network access on first load. Your session data still never leaves the machine.
 
 ---
 
@@ -127,8 +161,11 @@ Claude Code writes to → ~/.claude/projects/*.jsonl
 
 | File | Purpose |
 |------|---------|
-| `server.js` | Express backend — scans JSONL session files, computes analytics, watches for changes, streams via SSE |
-| `public/index.html` | Dashboard UI — Chart.js charts, heatmap, quality flags, all vanilla JS |
+| `server.js` | Express backend — scans JSONL session files, computes analytics, watches for changes, streams via SSE, and renders terminal mode |
+| `public/index.html` | Dashboard UI — Chart.js charts, heatmap, quality flags, otherwise vanilla JS |
+| `bin/cli.js`, `bin/terminal.js` | Thin wrappers so the two modes can be installed as global commands |
+| `docs/` | [Landing page](docs/index.html), [architecture notes](docs/ARCHITECTURE.md), screenshot |
+| `license-server/` | Standalone Express + SQLite licensing service for a Pro tier. Not started by `npm start`, and the dashboard does not call it today — see [ARCHITECTURE.md §8](docs/ARCHITECTURE.md) |
 
 ---
 
@@ -151,6 +188,17 @@ Claude Code writes to → ~/.claude/projects/*.jsonl
 - **Plan token limits are community estimates** — Anthropic does not publish exact daily caps.
 - **Task detection is a heuristic** — edge cases exist in Claude Code's conversation-tree format; treat per-task costs as close estimates.
 - Only reads session files currently present in `~/.claude/projects/` on this machine.
+- **Regression alerts are API-only for now** — computed and served, not yet drawn in the dashboard.
+- **The dashboard loads Chart.js from a CDN**, so the page needs network access even though your data stays local.
+- **Every refresh re-reads the full history** — there is no incremental parse, so first scan time grows with your Claude Code history.
+
+---
+
+## Contributing
+
+Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md)
+for setup, what to verify by hand, and the parts of `server.js` worth knowing
+about before you patch them.
 
 ---
 
