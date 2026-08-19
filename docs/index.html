@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentWatch — see what your Claude Code agent runs actually cost</title>
+<meta name="description" content="A local dashboard that reads your Claude Code session files and scores every task for cost, runaway output, edit thrash, refusals and week-over-week regressions.">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f7f8fa;
+    --surface: #ffffff;
+    --surface2: #f0f2f6;
+    --border: #dfe3ea;
+    --text: #10131a;
+    --text-dim: #4d5566;
+    --text-muted: #7b8394;
+    --accent: #6c4df6;
+    --accent-soft: rgba(108, 77, 246, 0.10);
+    --green: #0f8a4d;
+    --amber: #a06000;
+    --code-bg: #10131a;
+    --code-text: #e7e9ee;
+    --shadow: 0 1px 2px rgba(16,19,26,.06), 0 12px 32px rgba(16,19,26,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0c0e13;
+      --surface: #14171f;
+      --surface2: #1b1f29;
+      --border: #272c38;
+      --text: #eef0f5;
+      --text-dim: #a7aebd;
+      --text-muted: #767f92;
+      --accent: #a78bfa;
+      --accent-soft: rgba(167, 139, 250, 0.14);
+      --green: #4ade80;
+      --amber: #fbbf24;
+      --code-bg: #05070b;
+      --code-text: #e7e9ee;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 16px 40px rgba(0,0,0,.45);
+    }
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; }
+  a { color: var(--accent); }
+
+  .wrap { max-width: 960px; margin: 0 auto; padding: 0 20px; }
+
+  /* ── Header ─────────────────────────────────────────── */
+  header {
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    position: sticky; top: 0; z-index: 10;
+  }
+  .nav { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; letter-spacing: -0.01em; }
+  .brand .dot {
+    width: 22px; height: 22px; border-radius: 6px;
+    background: var(--accent); color: #fff;
+    display: grid; place-items: center; font-size: 12px;
+  }
+  .nav-links { display: flex; gap: 18px; font-size: 14px; }
+  .nav-links a { color: var(--text-dim); text-decoration: none; }
+  .nav-links a:hover { color: var(--text); }
+  @media (max-width: 620px) { .nav-links a.opt { display: none; } }
+
+  /* ── Hero ───────────────────────────────────────────── */
+  .hero { padding: 72px 0 8px; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    color: var(--accent); background: var(--accent-soft);
+    border-radius: 999px; padding: 5px 12px; margin-bottom: 20px;
+  }
+  h1 {
+    font-size: clamp(32px, 6vw, 52px);
+    line-height: 1.08; letter-spacing: -0.03em; margin: 0 0 18px;
+    max-width: 18ch;
+  }
+  .lede { font-size: clamp(17px, 2.4vw, 20px); color: var(--text-dim); max-width: 60ch; margin: 0 0 28px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 14px; }
+  .btn {
+    display: inline-block; text-decoration: none; font-weight: 600; font-size: 15px;
+    padding: 11px 20px; border-radius: 9px; border: 1px solid transparent;
+  }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-ghost { background: var(--surface); color: var(--text); border-color: var(--border); }
+  .btn-ghost:hover { background: var(--surface2); }
+  .meta { font-size: 13px; color: var(--text-muted); }
+
+  /* ── Sections ───────────────────────────────────────── */
+  section { padding: 56px 0; }
+  section[id] { scroll-margin-top: 72px; }
+  section + section { border-top: 1px solid var(--border); }
+  h2 { font-size: clamp(22px, 3.4vw, 28px); letter-spacing: -0.02em; margin: 0 0 10px; }
+  h3 { font-size: 16px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  .sub { color: var(--text-dim); max-width: 62ch; margin: 0 0 28px; }
+
+  /* ── Problem / answer pair ──────────────────────────── */
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  @media (max-width: 720px) { .pair { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 22px;
+  }
+  .panel .tag { font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); margin-bottom: 10px; }
+  .panel.answer { border-color: var(--accent); box-shadow: var(--shadow); }
+  .panel.answer .tag { color: var(--accent); }
+  .panel p { margin: 0; color: var(--text-dim); }
+  .panel p + p { margin-top: 10px; }
+
+  /* ── Code block ─────────────────────────────────────── */
+  pre {
+    background: var(--code-bg); color: var(--code-text);
+    border-radius: 12px; padding: 18px 20px; overflow-x: auto;
+    font-size: 13.5px; line-height: 1.75; margin: 0;
+    border: 1px solid var(--border);
+  }
+  pre .c { color: #7f8aa3; }
+  pre .g { color: #62d095; }
+  .steps { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-items: start; }
+  @media (max-width: 720px) { .steps { grid-template-columns: 1fr; } }
+  ol.plain { margin: 0; padding-left: 20px; color: var(--text-dim); }
+  ol.plain li { margin-bottom: 12px; }
+  ol.plain b { color: var(--text); }
+  .urlpill {
+    display: inline-block; margin-top: 4px;
+    background: var(--surface2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 12px; font-size: 14px;
+  }
+
+  /* ── Feature grid ───────────────────────────────────── */
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 20px;
+  }
+  .card .ico { font-size: 20px; line-height: 1; margin-bottom: 12px; display: block; }
+  .card p { margin: 0; font-size: 14.5px; color: var(--text-dim); }
+
+  /* ── Detector table ─────────────────────────────────── */
+  .tablewrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; min-width: 520px; font-size: 14.5px; }
+  th, td { text-align: left; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); font-weight: 600; }
+  tr:last-child td { border-bottom: none; }
+  td.what { color: var(--text-dim); }
+  td b { font-weight: 600; }
+
+  /* ── Screenshot ─────────────────────────────────────── */
+  figure { margin: 0; }
+  figure img {
+    width: 100%; height: auto; display: block;
+    border-radius: 14px; border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+  }
+  figcaption { font-size: 13px; color: var(--text-muted); margin-top: 12px; text-align: center; }
+
+  /* ── Honest notes ───────────────────────────────────── */
+  ul.notes { margin: 0; padding-left: 20px; color: var(--text-dim); }
+  ul.notes li { margin-bottom: 10px; }
+  ul.notes b { color: var(--text); font-weight: 600; }
+
+  footer {
+    border-top: 1px solid var(--border); background: var(--surface);
+    padding: 30px 0; font-size: 14px; color: var(--text-muted);
+  }
+  .footrow { display: flex; flex-wrap: wrap; gap: 14px; justify-content: space-between; }
+  footer a { color: var(--text-dim); text-decoration: none; }
+  footer a:hover { color: var(--text); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <div class="brand"><span class="dot">⚡</span> AgentWatch</div>
+    <nav class="nav-links">
+      <a href="#quickstart">Quickstart</a>
+      <a href="#detectors" class="opt">Detectors</a>
+      <a href="#limits" class="opt">Limits</a>
+      <a href="https://github.com/ronnie-programmer/TokenWatcher">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+    <div class="hero">
+      <span class="eyebrow">Local · MIT · Node 16+</span>
+      <h1>See what your Claude Code runs actually cost.</h1>
+      <p class="lede">
+        AgentWatch reads the session files Claude Code already writes on your machine,
+        scores every task for cost and quality, and compares this week against a rolling
+        baseline — so a regression shows up as an alert instead of a vague feeling that
+        things got worse.
+      </p>
+      <div class="cta">
+        <a class="btn btn-primary" href="#quickstart">Run it in 60 seconds</a>
+        <a class="btn btn-ghost" href="https://github.com/ronnie-programmer/TokenWatcher">View source</a>
+      </div>
+      <p class="meta">Runs entirely on your own machine. No account, no telemetry, nothing uploaded.</p>
+    </div>
+  </div>
+
+  <section>
+    <div class="wrap">
+      <div class="pair">
+        <div class="panel">
+          <div class="tag">The problem</div>
+          <p>
+            You run a coding agent dozens of times a day. You have no idea which prompts
+            cost $0.04 and which cost $4.00, which sessions burned twenty tool calls
+            re-editing the same file, or whether last week's behaviour is still this
+            week's behaviour.
+          </p>
+          <p>The data exists — it is sitting in <code>~/.claude/projects/</code> as JSONL, unread.</p>
+        </div>
+        <div class="panel answer">
+          <div class="tag">What AgentWatch does</div>
+          <p>
+            Parses those files, splits them into one task per prompt, prices every token
+            against public API rates, and flags the tasks that went sideways.
+          </p>
+          <p>
+            Then it does the part nobody does by hand: an exponentially-weighted baseline
+            of the previous 30 days per project, and a z-score on the last 7 — so cost per
+            task drifting 3σ upward becomes an alert, not a surprise invoice.
+          </p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="quickstart">
+    <div class="wrap">
+      <h2>Quickstart</h2>
+      <p class="sub">Three commands. The only prerequisites are Node.js 16+ and having used Claude Code at least once on this machine.</p>
+      <div class="steps">
+        <pre><span class="c"># 1 — clone</span>
+git clone https://github.com/ronnie-programmer/TokenWatcher.git
+<span class="g">cd</span> TokenWatcher
+
+<span class="c"># 2 — install (3 dependencies)</span>
+npm install
+
+<span class="c"># 3 — run</span>
+npm start
+
+<span class="c"># prefer the terminal? same data, no browser</span>
+npm run terminal</pre>
+        <ol class="plain">
+          <li><b>It opens your browser automatically</b> at<br>
+            <span class="urlpill mono">http://localhost:3737</span></li>
+          <li><b>Your whole history loads immediately.</b> Every session already on disk is
+            parsed on first scan — you are not starting from an empty dashboard.</li>
+          <li><b>It stays live.</b> Keep using Claude Code in another terminal; the dashboard
+            pushes updates over SSE within seconds, no reload.</li>
+          <li><b>Nothing leaves your machine.</b> The server only ever reads
+            <code>~/.claude/projects/</code>, and only serves to localhost.</li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>What you get</h2>
+      <p class="sub">One page, refreshing itself, over your real usage.</p>
+      <div class="grid">
+        <div class="card">
+          <span class="ico">💸</span>
+          <h3>Cost, per task</h3>
+          <p>Each user prompt is one task with its own price tag, tool-call count and token split. Sorted by cost, so the expensive ones are at the top.</p>
+        </div>
+        <div class="card">
+          <span class="ico">📈</span>
+          <h3>Live burn rate</h3>
+          <p>$/hr and output tokens/hr over the last 60 minutes, falling back to average $/active-hour when you are idle.</p>
+        </div>
+        <div class="card">
+          <span class="ico">🧩</span>
+          <h3>Model &amp; project splits</h3>
+          <p>Where the money went, broken out across Sonnet / Opus / Haiku and across the projects you actually work in.</p>
+        </div>
+        <div class="card">
+          <span class="ico">🗓️</span>
+          <h3>Activity heatmap</h3>
+          <p>Day-of-week × hour grid in your local timezone, toggleable between cost and message count.</p>
+        </div>
+        <div class="card">
+          <span class="ico">🛠️</span>
+          <h3>Tool usage</h3>
+          <p>Call frequency and average output tokens per tool — Bash, Edit, Read, Write and everything else the agent reached for.</p>
+        </div>
+        <div class="card">
+          <span class="ico">🚨</span>
+          <h3>Quality flags</h3>
+          <p>Six per-task detectors with live thresholds you can drag, plus a daily budget alert when spend crosses a line you set.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="detectors">
+    <div class="wrap">
+      <h2>The detectors</h2>
+      <p class="sub">All rule-based — plain arithmetic and regexes over your own data. There is no model call anywhere in AgentWatch. Every threshold below is the default, and five of them are sliders you can move without restarting.</p>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Flag</th><th>Fires when</th></tr></thead>
+          <tbody>
+            <tr><td><b>Runaway output</b></td><td class="what">A single assistant message emits 8,000+ output tokens</td></tr>
+            <tr><td><b>Edit thrash</b></td><td class="what">The same file is edited 4+ times in one session</td></tr>
+            <tr><td><b>Debug loop</b></td><td class="what">A task closes with 8+ tool calls</td></tr>
+            <tr><td><b>Refusal</b></td><td class="what">Assistant text matches one of seven conservative refusal patterns</td></tr>
+            <tr><td><b>Tool-call spike</b></td><td class="what">A task uses 3× the mean tool calls per task</td></tr>
+            <tr><td><b>Cost outlier</b></td><td class="what">A task costs 4× the mean cost per task</td></tr>
+            <tr><td><b>Regression alert</b></td><td class="what">Flag rate or cost per task over the last 7 days sits 2.5σ above a 30-day EWMA baseline for that project — 4σ upgrades it to critical</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap">
+      <h2>The dashboard</h2>
+      <p class="sub">Dark and light, one page, vanilla JS.</p>
+      <figure>
+        <img src="screenshot.png" alt="The AgentWatch dashboard showing KPI cards, a daily cost chart, per-model and per-project breakdowns, and quality flags." loading="lazy">
+        <figcaption>Your own usage, on your own machine — each person who runs AgentWatch sees only their own data.<br>(Screenshot predates the rename from Claude Token Tracker; the layout is unchanged.)</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="limits">
+    <div class="wrap">
+      <h2>Honest limits</h2>
+      <p class="sub">Things worth knowing before you trust a number on the screen.</p>
+      <ul class="notes">
+        <li><b>Cost is an estimate.</b> Tokens are priced against public Anthropic API rates.
+          On a flat-rate Pro/Max plan, the figure is what the same usage <em>would</em> cost
+          on the raw API — not your bill.</li>
+        <li><b>Plan limits are community estimates.</b> Anthropic does not publish exact daily caps.</li>
+        <li><b>Task segmentation is a heuristic.</b> Claude Code stores conversations as a tree
+          with edge cases; treat per-task costs as close estimates.</li>
+        <li><b>Regression alerts have no UI yet.</b> They are computed on every scan and shipped
+          in the <code>/api/stats</code> payload as <code>regressionAlerts</code>, but the
+          dashboard does not draw them — read them from the API for now.</li>
+        <li><b>The dashboard loads Chart.js from a CDN.</b> Your data never leaves the machine,
+          but the page itself needs network access to render its charts.</li>
+        <li><b>It reads only this machine.</b> Sessions that live in
+          <code>~/.claude/projects/</code> on another computer are invisible to it.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap footrow">
+    <span>AgentWatch — MIT licensed. Built by <a href="https://github.com/ronnie-programmer">ronnie-programmer</a>.</span>
+    <span>
+      <a href="https://github.com/ronnie-programmer/TokenWatcher">Source</a> ·
+      <a href="https://github.com/ronnie-programmer/TokenWatcher/blob/master/docs/ARCHITECTURE.md">Architecture</a> ·
+      <a href="https://github.com/ronnie-programmer/TokenWatcher/blob/master/CONTRIBUTING.md">Contributing</a>
+    </span>
+  </div>
+</footer>
+
+</body>
+</html>
