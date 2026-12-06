@@ -1,11 +1,11 @@
 {
-  "name": "agentwatch",
+  "name": "tokenwatcher",
   "version": "1.2.0",
   "description": "Evaluation and monitoring for Claude Code agent runs — cost, quality regressions, refusals and runaway detection",
   "main": "server.js",
   "bin": {
-    "agentwatch": "./bin/cli.js",
-    "agentwatch-terminal": "./bin/terminal.js"
+    "tokenwatcher": "./bin/cli.js",
+    "tokenwatcher-terminal": "./bin/terminal.js"
   },
   "scripts": {
     "start": "node server.js",

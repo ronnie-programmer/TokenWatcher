@@ -6,7 +6,7 @@ body:
     id: problem
     attributes:
       label: What can't you see today?
-      description: Describe the question about your agent runs that AgentWatch can't currently answer.
+      description: Describe the question about your agent runs that TokenWatcher can't currently answer.
     validations:
       required: true
   - type: textarea

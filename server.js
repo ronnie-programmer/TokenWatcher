@@ -38,7 +38,7 @@ const REFUSAL_PATTERNS = [
   /\bas an ai(?:,? i)? (?:can'?t|cannot|am not able)\b/i,
 ];
 
-// Regression Alerts (AgentWatch merge, layer 2): fixed thresholds used to
+// Regression Alerts (layer 2): fixed thresholds used to
 // decide whether a *task* counts as "flagged" for the rolling quality-flag-
 // rate baseline computed below. These intentionally mirror the default
 // slider values in public/index.html so the server-computed baseline lines
@@ -321,7 +321,7 @@ async function scanAll() {
   return all;
 }
 
-// ── Regression Alerts (AgentWatch merge, layer 2) ───────────────────────────
+// ── Regression Alerts (layer 2) ───────────────────────────
 // Rolling-baseline statistical comparison of each project's quality-flag
 // rate and cost-per-task against its own trailing history — pure math over
 // data already collected by parseSessionFile/aggregateStats above, no LLM
@@ -630,7 +630,7 @@ function renderTerminal(stats) {
   const push = (...parts) => lines.push(parts.join(''));
 
   // Header
-  push(C.bold + C.bgBlack + C.cyan, '  AgentWatch  ', C.reset,
+  push(C.bold + C.bgBlack + C.cyan, '  TokenWatcher  ', C.reset,
        C.dim, '  live • ', new Date().toLocaleTimeString(), C.reset);
   push(divider);
 
@@ -761,7 +761,7 @@ if (TERMINAL_MODE) {
 
   app.listen(PORT, async () => {
     const url = `http://localhost:${PORT}`;
-    console.log(`AgentWatch → ${url}`);
+    console.log(`TokenWatcher → ${url}`);
     await refresh();
     // Fallback poll — see POLL_INTERVAL_MS comment above.
     setInterval(refresh, POLL_INTERVAL_MS);

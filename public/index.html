@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AgentWatch</title>
+  <title>TokenWatcher</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -172,7 +172,7 @@
 <body>
 
 <header>
-  <div class="logo"><div class="logo-icon">⚡</div> AgentWatch</div>
+  <div class="logo"><div class="logo-icon">⚡</div> TokenWatcher</div>
   <div class="header-right">
     <div class="plan-selector">
       <label>Plan</label>
@@ -879,10 +879,10 @@
     if (todayCost >= budgetLimit) {
       budgetAlerted = true;
       if (Notification.permission === 'granted') {
-        new Notification('AgentWatch', { body: `Daily spend hit $${todayCost.toFixed(2)} — over your $${budgetLimit.toFixed(2)} limit!`, icon: '' });
+        new Notification('TokenWatcher', { body: `Daily spend hit $${todayCost.toFixed(2)} — over your $${budgetLimit.toFixed(2)} limit!`, icon: '' });
       } else if (Notification.permission !== 'denied') {
         Notification.requestPermission().then(p => {
-          if (p === 'granted') new Notification('AgentWatch', { body: `Daily spend hit $${todayCost.toFixed(2)} — over your $${budgetLimit.toFixed(2)} limit!` });
+          if (p === 'granted') new Notification('TokenWatcher', { body: `Daily spend hit $${todayCost.toFixed(2)} — over your $${budgetLimit.toFixed(2)} limit!` });
         });
       }
       addFeedLine(`⚠️ Budget alert: daily spend $${todayCost.toFixed(2)} exceeded limit $${budgetLimit.toFixed(2)}`, true);

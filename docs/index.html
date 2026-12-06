@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AgentWatch — see what your Claude Code agent runs actually cost</title>
+<title>TokenWatcher — see what your Claude Code agent runs actually cost</title>
 <meta name="description" content="A local dashboard that reads your Claude Code session files and scores every task for cost, runaway output, edit thrash, refusals and week-over-week regressions.">
 <style>
   :root {
@@ -189,7 +189,7 @@
 
 <header>
   <div class="wrap nav">
-    <div class="brand"><span class="dot">⚡</span> AgentWatch</div>
+    <div class="brand"><span class="dot">⚡</span> TokenWatcher</div>
     <nav class="nav-links">
       <a href="#quickstart">Quickstart</a>
       <a href="#detectors" class="opt">Detectors</a>
@@ -205,7 +205,7 @@
       <span class="eyebrow">Local · MIT · Node 16+</span>
       <h1>See what your Claude Code runs actually cost.</h1>
       <p class="lede">
-        AgentWatch reads the session files Claude Code already writes on your machine,
+        TokenWatcher reads the session files Claude Code already writes on your machine,
         scores every task for cost and quality, and compares this week against a rolling
         baseline — so a regression shows up as an alert instead of a vague feeling that
         things got worse.
@@ -232,7 +232,7 @@
           <p>The data exists — it is sitting in <code>~/.claude/projects/</code> as JSONL, unread.</p>
         </div>
         <div class="panel answer">
-          <div class="tag">What AgentWatch does</div>
+          <div class="tag">What TokenWatcher does</div>
           <p>
             Parses those files, splits them into one task per prompt, prices every token
             against public API rates, and flags the tasks that went sideways.
@@ -320,7 +320,7 @@ npm run terminal</pre>
   <section id="detectors">
     <div class="wrap">
       <h2>The detectors</h2>
-      <p class="sub">All rule-based — plain arithmetic and regexes over your own data. There is no model call anywhere in AgentWatch. Every threshold below is the default, and five of them are sliders you can move without restarting.</p>
+      <p class="sub">All rule-based — plain arithmetic and regexes over your own data. There is no model call anywhere in TokenWatcher. Every threshold below is the default, and five of them are sliders you can move without restarting.</p>
       <div class="tablewrap">
         <table>
           <thead><tr><th>Flag</th><th>Fires when</th></tr></thead>
@@ -343,8 +343,8 @@ npm run terminal</pre>
       <h2>The dashboard</h2>
       <p class="sub">Dark and light, one page, vanilla JS.</p>
       <figure>
-        <img src="screenshot.png" alt="The AgentWatch dashboard showing KPI cards, a daily cost chart, per-model and per-project breakdowns, and quality flags." loading="lazy">
-        <figcaption>Your own usage, on your own machine — each person who runs AgentWatch sees only their own data.<br>(Screenshot predates the rename from Claude Token Tracker; the layout is unchanged.)</figcaption>
+        <img src="screenshot.png" alt="The TokenWatcher dashboard showing KPI cards, a daily cost chart, per-model and per-project breakdowns, and quality flags." loading="lazy">
+        <figcaption>Your own usage, on your own machine — each person who runs TokenWatcher sees only their own data.<br>(Screenshot predates the rename from Claude Token Tracker; the layout is unchanged.)</figcaption>
       </figure>
     </div>
   </section>
@@ -374,7 +374,7 @@ npm run terminal</pre>
 
 <footer>
   <div class="wrap footrow">
-    <span>AgentWatch — MIT licensed. Built by <a href="https://github.com/ronnie-programmer">ronnie-programmer</a>.</span>
+    <span>TokenWatcher — MIT licensed. Built by <a href="https://github.com/ronnie-programmer">ronnie-programmer</a>.</span>
     <span>
       <a href="https://github.com/ronnie-programmer/TokenWatcher">Source</a> ·
       <a href="https://github.com/ronnie-programmer/TokenWatcher/blob/master/docs/ARCHITECTURE.md">Architecture</a> ·

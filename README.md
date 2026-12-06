@@ -1,9 +1,9 @@
-# ⚡ AgentWatch
+# ⚡ TokenWatcher
 
 **Evaluation and monitoring for Claude Code agent runs.**
 
 Most teams shipping LLM agents have no answer to the question *"how do we know
-it isn't silently getting worse?"* AgentWatch answers it. It reads the session
+it isn't silently getting worse?"* TokenWatcher answers it. It reads the session
 files Claude Code writes locally, scores every task, and compares this week's
 behaviour against a rolling baseline — so quality regressions surface as alerts
 instead of as a vague feeling that things got worse.
@@ -30,7 +30,7 @@ npm start
 
 **What happens next:**
 
-1. The server prints `AgentWatch → http://localhost:3737` and opens that URL in
+1. The server prints `TokenWatcher → http://localhost:3737` and opens that URL in
    your browser automatically.
 2. Your **entire** existing history is parsed on the first scan — KPI cards,
    the daily cost chart, per-project and per-model breakdowns, the heatmap and
@@ -78,7 +78,7 @@ internally, [CONTRIBUTING.md](CONTRIBUTING.md) to change it.
 - **Call frequency** per tool (Bash, Edit, Read, Write, etc.)
 - **Average output tokens** per tool call
 
-### Regression Alerts — the core of AgentWatch
+### Regression Alerts — the core of TokenWatcher
 - **Baseline vs. current** — compares a trailing **7-day** window against an
   **EWMA baseline** over the preceding 30 days, so the baseline tracks how you
   actually work rather than a fixed constant
@@ -119,7 +119,7 @@ uses the fixed defaults above, which are kept in sync with the slider defaults.
 | `npm start` | Web dashboard on `http://localhost:3737`, opens your browser |
 | `npm run terminal` | Same data rendered in the terminal, no browser |
 | `PORT=4000 npm start` | Web dashboard on a port of your choosing |
-| `npm link` then `agentwatch` / `agentwatch-terminal` | Run either mode from anywhere as a global command |
+| `npm link` then `tokenwatcher` / `tokenwatcher-terminal` | Run either mode from anywhere as a global command |
 
 ---
 

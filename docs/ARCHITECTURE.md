@@ -1,4 +1,4 @@
-# AgentWatch Architecture
+# TokenWatcher Architecture
 
 How the pieces actually fit together, grounded in the code as it stands.
 Line references are to `server.js` unless stated otherwise.
@@ -55,7 +55,7 @@ wrapper (`<command…`, `<local-command…`, `<user-prompt-submit…`) or a
 `Caveat: The messages below…` harness injection. Everything else is ignored.
 
 **Assistant messages with usage** — any record whose `message.usage` exists.
-From it AgentWatch reads `input_tokens`, `output_tokens`,
+From it TokenWatcher reads `input_tokens`, `output_tokens`,
 `cache_creation_input_tokens`, `cache_read_input_tokens`, the `model`, and the
 `tool_use` blocks in `message.content`.
 
@@ -129,7 +129,7 @@ help with", "I'm sorry, but I can't", "I must decline", and similar. It is
 deliberately conservative: multi-word, anchored patterns, so ordinary caveats
 ("I can't be sure whether…") do not trip it. `detectRefusal()` returns a
 ~140-character snippet around the match for display. This is a rule-based
-assertion, not a model call — there is no LLM anywhere in AgentWatch.
+assertion, not a model call — there is no LLM anywhere in TokenWatcher.
 
 ### Threshold sliders
 
@@ -212,7 +212,7 @@ edits), `heatmap`, and `updatedAt`.
 
 ## 7. Terminal mode
 
-`--terminal` / `-t` (also `npm run terminal`, or the `agentwatch-terminal` bin)
+`--terminal` / `-t` (also `npm run terminal`, or the `tokenwatcher-terminal` bin)
 skips Express entirely. Same `scanAll()` / `aggregateStats()` pipeline, same
 chokidar watch and fallback poll; `renderTerminal()` draws totals, projects,
 models, top tools, and the last seven days with ANSI colours and block-character

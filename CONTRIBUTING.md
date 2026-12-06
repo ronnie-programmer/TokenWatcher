@@ -1,6 +1,6 @@
-# Contributing to AgentWatch
+# Contributing to TokenWatcher
 
-Thanks for taking a look. AgentWatch is a small, dependency-light project —
+Thanks for taking a look. TokenWatcher is a small, dependency-light project —
 three runtime dependencies and two source files that matter — so getting from
 "cloned it" to "changed something" should take a few minutes.
 
@@ -16,7 +16,7 @@ npm run terminal   # same data, rendered in the terminal
 
 You need Node.js 16+ and at least one Claude Code session on this machine, so
 that `~/.claude/projects/` contains `.jsonl` files to read. Everything is read
-from that directory; AgentWatch never writes to it.
+from that directory; TokenWatcher never writes to it.
 
 To run on a different port: `PORT=4000 npm start`.
 
@@ -27,7 +27,7 @@ To run on a different port: `PORT=4000 npm start`.
 | `server.js` | The whole backend: JSONL parsing, cost math, task segmentation, quality flags, regression alerts, SSE, and the terminal renderer |
 | `public/index.html` | The whole dashboard: markup, CSS, and vanilla JS in one file |
 | `bin/cli.js`, `bin/terminal.js` | Thin wrappers that `require('../server.js')` |
-| `license-server/` | A separate Express + SQLite service for AgentWatch Pro licensing. Not started by `npm start`, and the dashboard does not talk to it today |
+| `license-server/` | A separate Express + SQLite service for TokenWatcher Pro licensing. Not started by `npm start`, and the dashboard does not talk to it today |
 | `docs/` | Landing page (`index.html`), architecture notes, screenshot |
 
 `docs/ARCHITECTURE.md` explains the data flow in more detail; read it before
